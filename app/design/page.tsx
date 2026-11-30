@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/site";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";import SectionHeading from "@/components/SectionHeading";
 import DesignArchive from "@/components/DesignArchive";
@@ -13,20 +14,15 @@ import { designsData } from "@/data/designs";
  * for (a UI/UX designer who can also build), so this page is evidence of visual craft and
  * links back to the case studies rather than competing with them.
  */
-export const metadata: Metadata = {
-  // Every other route inherits the site title. This one names the page and keeps the name, so a
-  // search result reads "Visual Design Archive — Navyro Bagaskara" instead of a bare page label.
-  title: "Visual Design Archive — Navyro Bagaskara",
+export const metadata: Metadata = pageMetadata({
+  // The site-name suffix now comes from the layout template, so the label here is the page name only;
+  // the result still reads "Visual Design Archive · Navyro Bagaskara".
+  title: "Visual Design Archive",
   description:
     "Posters, Instagram feed sets and print work by Navyro Bagaskara — event campaigns for HIMSI Universitas Alma Ata and a webinar for MSIB BISA AI Academy.",
-  alternates: { canonical: "/design" },
-  openGraph: {
-    title: "Visual Design Archive — Navyro Bagaskara",
-    description:
-      "Posters, feed sets and print work: event campaigns, holiday illustrations and merchandise, all designed in Figma.",
-    url: "/design",
-  },
-};
+  path: "/design",
+  ogTitle: "Visual Design Archive · Navyro Bagaskara",
+});
 
 export default function DesignPage() {
   // Derived, never typed: the counts in the header and in each group come from the same array

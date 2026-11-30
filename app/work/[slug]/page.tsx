@@ -11,6 +11,7 @@ import ScrollReveal from "@/components/ScrollReveal";
 import ReadingProgressBar from "@/components/ReadingProgressBar";
 import { projectsData } from "@/data/projects";
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/site";
 
 interface CaseStudyPageProps {
   params: {
@@ -27,7 +28,16 @@ export function generateStaticParams() {
 // Each case study is its own canonical page: the site answers on two hostnames, so a shared canonical
 // would hand every case study's ranking to one of them.
 export function generateMetadata({ params }: CaseStudyPageProps): Metadata {
-  return { alternates: { canonical: `/work/${params.slug}` } };
+  const project = projectsData.find((p) => p.slug === params.slug);
+  if (!project) return { title: "Case study not found" };
+  // Each case study used to inherit the site-wide title, so six pages competed under one label and a
+  // shared link previewed the generic card.
+  return pageMetadata({
+    title: project.title,
+    description: project.shortDescription,
+    path: `/work/${params.slug}`,
+    ogTitle: `${project.title} · Case study`,
+  });
 }
 
 export default function CaseStudyDetailPage({ params }: CaseStudyPageProps) {

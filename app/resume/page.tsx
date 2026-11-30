@@ -5,8 +5,14 @@ import ScrollReveal from "@/components/ScrollReveal";
 import { profileData } from "@/data/profile";
 import { publicFileSize } from "@/lib/fileSize";
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/site";
 
-export const metadata: Metadata = { alternates: { canonical: "/resume" } };
+export const metadata: Metadata = pageMetadata({
+  title: "Resume & CV",
+  description:
+    "Navyro Bagaskara's resume: experience, education and certifications, with the CV in English and Indonesian available as a one-page PDF download.",
+  path: "/resume",
+});
 
 export default function ResumePage() {
   // Read from the file so the label can never drift away from the actual PDF again.

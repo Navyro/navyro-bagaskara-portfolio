@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/site";
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
@@ -17,18 +18,13 @@ import { designsData } from "@/data/designs";
  * Nothing here is a metric. There is no engagement data in this repository, so the page talks
  * about decisions and evidence a reader can verify by looking.
  */
-export const metadata: Metadata = {
-  title: "Content system for an Instagram feed — HIMSI case study",
+export const metadata: Metadata = pageMetadata({
+  title: "HIMSI Content System",
   description:
     "How eleven posts for a student organisation were designed on one frame: the rules that held, the parts that drifted, and what a locked template file would fix.",
-  alternates: { canonical: "/design/himsi-content-system" },
-  openGraph: {
-    title: "Content system for an Instagram feed — HIMSI case study",
-    description:
-      "One frame, four post types, and an honest account of where the system drifted: typography, dates and a missing footer.",
-    url: "/design/himsi-content-system",
-  },
-};
+  path: "/design/himsi-content-system",
+  ogTitle: "Content system for an Instagram feed · HIMSI case study",
+});
 
 function piece(slug: string) {
   const found = designsData.find((entry) => entry.slug === slug);

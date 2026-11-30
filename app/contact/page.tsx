@@ -4,8 +4,14 @@ import ContactForm from "@/components/ContactForm";
 import ScrollReveal from "@/components/ScrollReveal";
 import { profileData } from "@/data/profile";
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/site";
 
-export const metadata: Metadata = { alternates: { canonical: "/contact" } };
+export const metadata: Metadata = pageMetadata({
+  title: "Contact",
+  description:
+    "Contact Navyro Bagaskara about UI/UX designer roles and product design collaboration — email, LinkedIn and Instagram, answered in under 24 hours.",
+  path: "/contact",
+});
 
 export default function ContactPage() {
   return (

@@ -8,8 +8,14 @@ import ScrollReveal from "@/components/ScrollReveal";
 import { profileData } from "@/data/profile";
 import { publicFileSize } from "@/lib/fileSize";
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/site";
 
-export const metadata: Metadata = { alternates: { canonical: "/about" } };
+export const metadata: Metadata = pageMetadata({
+  title: "About",
+  description:
+    "Navyro Bagaskara, UI/UX designer in Bekasi, West Java. Information Systems graduate (GPA 3.87/4.00), design intern at Dinas KOMINFO Bantul, with research, design systems and usability testing.",
+  path: "/about",
+});
 
 export default function AboutPage() {
   // Read from the file so the label can never drift away from the actual PDF again.

@@ -4,8 +4,14 @@ import ProjectCard from "@/components/ProjectCard";
 import ScrollReveal from "@/components/ScrollReveal";
 import { projectsData } from "@/data/projects";
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/site";
 
-export const metadata: Metadata = { alternates: { canonical: "/work" } };
+export const metadata: Metadata = pageMetadata({
+  title: "Case Studies",
+  description: `${projectsData.length} documented UI/UX case studies by Navyro Bagaskara — user research, information architecture, wireframes, high-fidelity interfaces and Figma prototypes.`,
+  path: "/work",
+  ogTitle: "UI/UX case studies · Navyro Bagaskara",
+});
 
 /**
  * Project index — server rendered.

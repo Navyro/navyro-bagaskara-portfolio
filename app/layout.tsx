@@ -62,7 +62,12 @@ const websiteJsonLd = {
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
-  title: SITE_TITLE,
+  // The template keeps every <title> unique without repeating the brand in six files: a page declares
+  // its own label and Next appends the site name. Before this, eight pages shipped an identical title.
+  title: {
+    default: SITE_TITLE,
+    template: "%s · Navyro Bagaskara",
+  },
   description: SITE_DESCRIPTION,
   keywords: [
     "Navyro Bagaskara",
