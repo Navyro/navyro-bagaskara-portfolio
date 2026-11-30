@@ -333,7 +333,8 @@ export default function LanyardPull() {
                     width={104}
                     height={104}
                     className="h-[104px] w-[104px]"
-                    loading="lazy"
+                    // Not lazy: the back face is hidden (backface-visibility) and lazy loading never
+                    // fired there — production showed an empty white card until the file loaded.
                   />
                   <p className="text-[12px] font-semibold uppercase leading-none tracking-[0.06em] text-[#0E1450]">
                     @navyroo
