@@ -117,7 +117,13 @@ export default function Footer() {
             back-to-top button: without it the button lands on the last line of the footer. */}
         <div className="mt-16 flex flex-col items-center justify-between gap-4 border-t border-border/20 pt-8 pb-16 text-meta opacity-60 md:flex-row md:pb-0">
           <p>© {new Date().getFullYear()} Navyro Bagaskara. All rights reserved.</p>
-          <p className="font-mono">Design System v4.0 · Next.js 14 · Tailwind CSS</p>
+          {/* Removed: "Design System v4.0". No token set, changelog or package here carries a
+              version number, so it was an unverifiable claim in the one place a visitor checks
+              credibility. Version numbers ("Next.js 14") age badly too, so the build note states
+              the stack without dating itself, and the location is read from the profile. */}
+          <p className="font-mono">
+            {profileData.location} · Built with Next.js &amp; Tailwind CSS
+          </p>
         </div>
       </div>
     </footer>
