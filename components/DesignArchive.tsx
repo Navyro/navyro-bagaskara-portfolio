@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Maximize2, X } from "lucide-react";
+import LanyardTile from "@/components/LanyardTile";
 import { designCategoryCopy, designsData, type DesignCategory, type DesignPiece } from "@/data/designs";
 
 /**
@@ -114,6 +115,36 @@ export default function DesignArchive() {
                   // A piece at or above 2:1 spans two columns at its own ratio, so a wide banner
                   // never sits letterboxed inside a portrait tile.
                   const wide = piece.width / piece.height >= 2;
+                  // The two lanyards are physical objects, so they get the swing interaction. Only
+                  // the image frame moves — the title and meta below stay put, so nothing reflows
+                  // and the grid rows keep their rhythm while a visitor plays with it.
+                  const swings = piece.category === "print" && piece.slug.startsWith("lanyard");
+
+                  const frame = (
+                    <div
+                      className="relative overflow-hidden rounded-card border border-border bg-surface"
+                      style={{ aspectRatio: wide ? `${piece.width} / ${piece.height}` : "4 / 5" }}
+                    >
+                      <Image
+                        src={piece.src}
+                        alt={piece.alt}
+                        fill
+                        sizes={wide ? "(min-width: 1280px) 60vw, 92vw" : IMAGE_SIZES}
+                        className="object-contain p-2 transition-transform duration-500 ease-out group-hover:scale-[1.02] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 bg-black/0 transition-colors duration-300 group-hover:bg-black/10"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-full bg-surface text-text-primary opacity-0 shadow-sm backdrop-blur transition-opacity duration-300 group-hover:opacity-100 group-focus-visible:opacity-100"
+                      >
+                        <Maximize2 size={14} />
+                      </span>
+                    </div>
+                  );
+
                   return (
                     <button
                       key={piece.slug}
@@ -125,28 +156,7 @@ export default function DesignArchive() {
                       className={`group block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background ${wide ? "sm:col-span-2 xl:col-span-3" : ""}`}
                       aria-label={`Open “${piece.title}” larger`}
                     >
-                      <div
-                        className="relative overflow-hidden rounded-card border border-border bg-surface"
-                        style={{ aspectRatio: wide ? `${piece.width} / ${piece.height}` : "4 / 5" }}
-                      >
-                        <Image
-                          src={piece.src}
-                          alt={piece.alt}
-                          fill
-                          sizes={wide ? "(min-width: 1280px) 60vw, 92vw" : IMAGE_SIZES}
-                          className="object-contain p-2 transition-transform duration-500 ease-out group-hover:scale-[1.02] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
-                        />
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 bg-black/0 transition-colors duration-300 group-hover:bg-black/10"
-                        />
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-full bg-surface text-text-primary opacity-0 shadow-sm backdrop-blur transition-opacity duration-300 group-hover:opacity-100 group-focus-visible:opacity-100"
-                        >
-                          <Maximize2 size={14} />
-                        </span>
-                      </div>
+                      {swings ? <LanyardTile>{frame}</LanyardTile> : frame}
                       <div className="mt-3 min-h-[3.25rem]">
                         <p className="text-control font-semibold leading-snug text-text-primary">{piece.title}</p>
                         <p className="mt-1 text-meta leading-relaxed text-text-secondary">{tileMeta(piece)}</p>
