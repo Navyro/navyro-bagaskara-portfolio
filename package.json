@@ -17,7 +17,8 @@
     "gsc:verify": "node scripts/gsc-verify.cjs",
     "check:seo": "node scripts/check-seo.cjs",
     "build:icons": "node scripts/build-icons.cjs",
-    "ship": "git push origin main && npx --yes vercel@latest --prod --yes"
+    "ship": "git push origin main && npx --yes vercel@latest --prod --yes",
+    "build:qr": "node scripts/build-qr.cjs"
   },
   "dependencies": {
     "clsx": "^2.1.1",
@@ -36,8 +37,11 @@
     "autoprefixer": "^10.4.20",
     "eslint": "^8.57.1",
     "eslint-config-next": "^14.2.15",
+    "jsqr": "^1.4.0",
     "pdf-parse": "^1.1.1",
+    "pngjs": "^7.0.0",
     "postcss": "^8.4.47",
+    "qrcode": "^1.5.4",
     "sharp": "^0.35.5",
     "tailwindcss": "^3.4.14",
     "typescript": "^5.6.3"

@@ -1,45 +1,49 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 
 /**
- * The lanyard, rigged as a rope with a badge hanging from it.
+ * The lanyard: a strap from a fixed anchor, a crimp, a ring, and a badge that hangs from it.
  *
- * Modelled on how these are actually built (a strap, a crimp, a ring, a card), not on a single
- * stretched div: the strap is a Verlet rope of 11 points with one pinned end, so it curves and swings
- * instead of telescoping. The card is rigid and is rotated to the last rope segment's angle, which
- * keeps it hanging off the rope rather than floating beside it.
+ * The motion is a damped pendulum, not a rope simulation. A Verlet rope of 11 points was built first
+ * and removed: while the pointer yanked one end, the chain could fold on itself, and the badge angle —
+ * read from the last segment — swung to 154 degrees and took three seconds to untangle. A straight
+ * strap with an angular spring has no state that can fold, settles in about half a second, and reads
+ * the same on screen, because a lanyard under load is a straight line anyway.
  *
- * Why the card is HTML and not baked artwork: text stays crisp at every DPI, and the badge carries
- * this site's own identity (Navyro's portrait, name and role from the profile data). It deliberately
- * does not reuse the HIMSI ID card found in the design folder — that card holds a different person's
- * name, student number and Instagram handle, which has no business on a public site.
+ * The badge is HTML, not baked artwork: text stays crisp at any DPI and the back can carry a live QR.
+ * It deliberately does not reuse the HIMSI ID card in the design folder — that card belongs to another
+ * person (name, student number, Instagram handle), which has no business on a public site.
  *
- * Interaction limits, all deliberate:
- * - Mouse and pen drag the card; on touch only the 40px ring is a handle, so the panel never swallows
- *   the page-scroll gesture.
- * - The loop stops when the rope settles and restarts on interaction or when the tab becomes visible.
- * - `prefers-reduced-motion`: drawn once at rest, no loop, no drag.
+ * Guards:
+ * - Mouse and pen drag the badge; on touch only the ring is a handle, so page scrolling is untouched.
+ * - A press that moves more than TAP_SLOP px is a drag, never a tap, so dragging cannot flip the card.
+ * - The badge is a real <button>: Enter and Space flip it, and the QR has a text alternative.
+ * - `prefers-reduced-motion`: one static frame, no loop and no drag.
  */
 
 const CARD_W = 140;
-const CARD_H = 236;
+const CARD_H = 231;
 const ROPE_POINTS = 11;
 const ROPE_REST = 150;
-const GRAVITY = 0.55;
-const DAMPING = 0.994;
-const ITERATIONS = 14;
-// The strap is rigid at rest and only gives while it is actually being pulled. A uniformly elastic
-// solver was tried first and settled at 226px instead of 150px — the rope sagged under its own gravity
-// forever (reproduced in a standalone simulation before touching the component).
-const MAX_STRETCH = 1.3;
+const MAX_STRETCH = 1.14;
+const MAX_ANGLE = 50;
 
-type Point = { x: number; y: number; px: number; py: number };
+// Pendulum spring. Tuned in a standalone simulation: ~17 degrees of overshoot after release, calm in
+// ~0.6s, no oscillation loop. Higher stiffness or lower damping is what felt "too sensitive".
+const K_ANGLE = 0.05;
+const D_ANGLE = 0.08;
+const K_LENGTH = 0.12;
+const D_LENGTH = 0.2;
+
+const TAP_SLOP = 6;
 
 export default function LanyardPull() {
   const reduceMotion = useReducedMotion();
+  const [flipped, setFlipped] = useState(false);
+
   const panelRef = useRef<HTMLDivElement | null>(null);
   const pathRef = useRef<SVGPathElement | null>(null);
   const highlightRef = useRef<SVGPathElement | null>(null);
@@ -47,43 +51,57 @@ export default function LanyardPull() {
   const clampRef = useRef<SVGGElement | null>(null);
   const ringRef = useRef<SVGGElement | null>(null);
   const ringTopRef = useRef<SVGGElement | null>(null);
-  const points = useRef<Point[]>([]);
-  const dragging = useRef(false);
+
+  const theta = useRef(0); // radians, positive = badge to the right of the anchor
+  const omega = useRef(0);
+  const length = useRef(ROPE_REST);
+  const velocityLength = useRef(0);
+  const pointer = useRef({ x: 0, y: 0 });
+  // Where the badge was grabbed, relative to its own hanging point. Without this the target is measured
+  // from the pointer to the anchor, so merely touching the middle of the badge stretched the strap to
+  // its limit before the user moved anything (measured: 27.7px of stroke width on a 10px nudge).
   const grab = useRef({ dx: 0, dy: 0 });
+  const dragging = useRef(false);
+  const travelled = useRef(0);
   const raf = useRef(0);
-  const lastDraw = useRef({ x: -1, y: -1 });
+  const lastDraw = useRef({ a: -1, l: -1 });
 
   useEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
 
-    const width = panel.clientWidth;
-    const anchor = { x: width / 2, y: 8 };
-    const seg = ROPE_REST / (ROPE_POINTS - 1);
-    points.current = Array.from({ length: ROPE_POINTS }, (_, i) => {
-      const y = anchor.y + seg * i;
-      return { x: anchor.x, y, px: anchor.x, py: y };
-    });
+    const anchorFor = () => ({ x: panel.clientWidth / 2, y: 8 });
 
     const draw = () => {
-      const pts = points.current;
-      const path = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-      const total = pts.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - pts[i].x, p.y - pts[i].y), 0);
+      const anchor = anchorFor();
+      const end = {
+        x: anchor.x + Math.sin(theta.current) * length.current,
+        y: anchor.y + Math.cos(theta.current) * length.current,
+      };
+
+      const path = Array.from({ length: ROPE_POINTS }, (_, i) => {
+        const t = i / (ROPE_POINTS - 1);
+        const x = anchor.x + (end.x - anchor.x) * t;
+        const y = anchor.y + (end.y - anchor.y) * t;
+        return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(" ");
+
+      // Narrower as it stretches: 30px at rest down to ~26px at full pull.
+      const stretch = length.current / ROPE_REST - 1;
+      const width = 30 * (1 - Math.min(0.15, stretch * 0.55));
       if (pathRef.current) {
         pathRef.current.setAttribute("d", path);
-        // Narrower as it stretches: 30px at rest down to ~24px at full pull.
-        const width = 30 * (1 - Math.min(0.2, (total / ROPE_REST - 1) * 0.45));
         pathRef.current.setAttribute("stroke-width", width.toFixed(1));
-        highlightRef.current?.setAttribute("d", path);
-        highlightRef.current?.setAttribute("stroke-width", (width * 0.34).toFixed(1));
+      }
+      if (highlightRef.current) {
+        highlightRef.current.setAttribute("d", path);
+        highlightRef.current.setAttribute("stroke-width", (width * 0.34).toFixed(1));
       }
 
-      const end = pts[pts.length - 1];
-      const prev = pts[pts.length - 2];
-      // Negative: CSS rotates clockwise, so a card leaning right needs a negative angle.
-      const angle = (-Math.atan2(end.x - prev.x, end.y - prev.y) * 180) / Math.PI;
+      // CSS rotates clockwise, so a badge leaning right needs the negated angle.
+      const degrees = (-theta.current * 180) / Math.PI;
       if (cardRef.current) {
-        cardRef.current.style.transform = `translate3d(${(end.x - CARD_W / 2).toFixed(1)}px, ${(end.y + 24).toFixed(1)}px, 0) rotate(${angle.toFixed(2)}deg)`;
+        cardRef.current.style.transform = `translate3d(${(end.x - CARD_W / 2).toFixed(1)}px, ${(end.y + 24).toFixed(1)}px, 0) rotate(${degrees.toFixed(2)}deg)`;
       }
       for (const group of [clampRef.current, ringRef.current, ringTopRef.current]) {
         if (group) group.setAttribute("transform", `translate(${end.x.toFixed(1)} ${end.y.toFixed(1)})`);
@@ -91,49 +109,31 @@ export default function LanyardPull() {
     };
 
     const step = () => {
-      const pts = points.current;
-      const end = pts[pts.length - 1];
+      const anchor = anchorFor();
+      let targetAngle = 0;
+      let targetLength = ROPE_REST;
 
-      {
-        for (let i = 1; i < pts.length; i++) {
-          const p = pts[i];
-          const vx = (p.x - p.px) * DAMPING;
-          const vy = (p.y - p.py) * DAMPING;
-          p.px = p.x;
-          p.py = p.y;
-          p.x += vx;
-          p.y += vy + GRAVITY;
-        }
+      if (dragging.current) {
+        const desiredX = pointer.current.x - grab.current.dx;
+        const desiredY = pointer.current.y - grab.current.dy;
+        const dx = desiredX - anchor.x;
+        const dy = Math.max(1, desiredY - anchor.y);
+        targetAngle = Math.max(-MAX_ANGLE, Math.min(MAX_ANGLE, Math.atan2(dx, dy)));
+        targetLength = Math.min(ROPE_REST * MAX_STRETCH, Math.max(ROPE_REST, Math.hypot(dx, dy)));
       }
 
-      for (let k = 0; k < ITERATIONS; k++) {
-        for (let i = 0; i < pts.length - 1; i++) {
-          const a = pts[i];
-          const b = pts[i + 1];
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const dist = Math.hypot(dx, dy) || 0.0001;
-          const limit = seg * (dragging.current ? MAX_STRETCH : 1);
-          const diff = ((dist - Math.min(dist, limit)) / dist);
-          // The pinned end never moves, so it absorbs the whole correction.
-          const ax = i === 0 ? 0 : dx * diff * 0.5;
-          const ay = i === 0 ? 0 : dy * diff * 0.5;
-          a.x += ax;
-          a.y += ay;
-          b.x -= i === 0 ? dx * diff : dx * diff * 0.5;
-          b.y -= i === 0 ? dy * diff : dy * diff * 0.5;
-        }
-        pts[0].x = anchor.x;
-        pts[0].y = anchor.y;
-      }
+      omega.current += (targetAngle - theta.current) * K_ANGLE - omega.current * D_ANGLE;
+      theta.current += omega.current;
+      velocityLength.current += (targetLength - length.current) * K_LENGTH - velocityLength.current * D_LENGTH;
+      length.current += velocityLength.current;
 
-      // Always keep the loop alive. Stopping on "end point looks slow" froze the rope mid-swing when a
-      // drag ended without velocity; instead, only skip the DOM write when nothing visibly moved.
-      if (Math.abs(end.x - lastDraw.current.x) + Math.abs(end.y - lastDraw.current.y) > 0.05) {
-        lastDraw.current = { x: end.x, y: end.y };
+      if (
+        Math.abs(theta.current - lastDraw.current.a) > 0.0005 ||
+        Math.abs(length.current - lastDraw.current.l) > 0.05
+      ) {
+        lastDraw.current = { a: theta.current, l: length.current };
         draw();
       }
-
       raf.current = requestAnimationFrame(step);
     };
 
@@ -143,19 +143,26 @@ export default function LanyardPull() {
     };
 
     draw();
-    // Reduced motion: one static, correctly positioned frame and no loop or listeners at all.
     if (reduceMotion) return;
-    start();
+
+    const localPoint = (event: PointerEvent) => {
+      const rect = panel.getBoundingClientRect();
+      return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    };
 
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement;
       const isRing = !!target.closest('[data-testid="lanyard-ring"],[data-testid="lanyard-ring-hit"]');
-      // Touch drags only from the ring: letting the whole card capture a touch would block scrolling.
+      // Touch drags only from the ring: letting the whole badge capture a touch would block scrolling.
       if (event.pointerType === "touch" && !isRing) return;
-      const rect = panel.getBoundingClientRect();
-      const end = points.current[points.current.length - 1];
+      const point = localPoint(event);
+      const anchor = anchorFor();
+      const endX = anchor.x + Math.sin(theta.current) * length.current;
+      const endY = anchor.y + Math.cos(theta.current) * length.current;
+      grab.current = { dx: point.x - endX, dy: point.y - endY };
       dragging.current = true;
-      grab.current = { dx: event.clientX - rect.left - end.x, dy: event.clientY - rect.top - end.y };
+      travelled.current = 0;
+      pointer.current = point;
       (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
       start();
       event.preventDefault();
@@ -163,15 +170,9 @@ export default function LanyardPull() {
 
     const onPointerMove = (event: PointerEvent) => {
       if (!dragging.current) return;
-      const rect = panel.getBoundingClientRect();
-      const end = points.current[points.current.length - 1];
-      const nx = Math.min(rect.width - 24, Math.max(24, event.clientX - rect.left - grab.current.dx));
-      // Cap the pull so the badge can never be dragged past the bottom of its panel.
-      const ny = Math.min(rect.height - CARD_H - 20, Math.max(20, event.clientY - rect.top - grab.current.dy));
-      end.px = end.x;
-      end.py = end.y;
-      end.x = nx;
-      end.y = ny;
+      const next = localPoint(event);
+      travelled.current += Math.hypot(next.x - pointer.current.x, next.y - pointer.current.y);
+      pointer.current = next;
       start();
     };
 
@@ -210,22 +211,20 @@ export default function LanyardPull() {
           The lanyard, pulled
         </h2>
         <p className="mt-2 text-control leading-relaxed text-text-secondary">
-          The print work from this group, rigged as a rope: pull the badge and the strap stretches,
-          swings and settles. The badge carries this portfolio&apos;s own identity — the HIMSI pattern
-          stays on the tiles above.
+          The print work from this group, rigged so it can be pulled: the strap stretches and the badge
+          swings back. Tap the badge for the Instagram QR on the back — the HIMSI pattern stays on the
+          tiles above.
         </p>
 
         <div
           ref={panelRef}
           data-testid="lanyard-canvas"
           className="relative mt-4 h-[470px] select-none overflow-hidden rounded-card border border-border bg-surface"
-          aria-hidden="true"
         >
-          <svg className="absolute inset-0 h-full w-full" role="presentation">
+          <svg className="absolute inset-0 h-full w-full" role="presentation" aria-hidden="true">
             <path
               data-testid="lanyard-rope"
               ref={pathRef}
-              data-role="strap"
               fill="none"
               stroke="#10164A"
               strokeWidth={30}
@@ -252,14 +251,18 @@ export default function LanyardPull() {
             </g>
           </svg>
 
-          {/* Touch handle: a 40px target sitting exactly on the ring. */}
           {/* Touch handle: 44px on the ring, above the card so a finger can actually reach it. */}
           <span
             data-testid="lanyard-ring-hit"
+            aria-hidden="true"
             className="absolute left-1/2 top-[calc(0.5rem+150px+24px)] z-30 h-11 w-11 -translate-x-1/2 touch-none"
           />
 
-          <svg className="pointer-events-none absolute inset-0 z-20 h-full w-full" role="presentation">
+          <svg
+            className="pointer-events-none absolute inset-0 z-20 h-full w-full"
+            role="presentation"
+            aria-hidden="true"
+          >
             <g ref={ringTopRef} data-testid="lanyard-ring-top">
               <circle cx={0} cy={13} r={10} fill="none" stroke="#C6CDD6" strokeWidth={3.5} />
             </g>
@@ -271,28 +274,79 @@ export default function LanyardPull() {
             className="absolute left-0 top-0 origin-top will-change-transform"
             style={{ width: CARD_W }}
           >
-            <div className="overflow-hidden rounded-[10px] bg-white shadow-[0_12px_28px_rgba(0,0,0,0.38)] ring-1 ring-black/10">
-              <div className="relative flex items-center justify-center bg-[#0E1450] px-2 py-2">
-                <span className="absolute left-1/2 top-[3px] h-[7px] w-[58px] -translate-x-1/2 rounded-full border border-white/25 bg-[#05070F]" />
-                <span className="text-[12px] font-semibold uppercase leading-none tracking-[0.10em] text-white">
-                  Navyro
-                </span>
+            {/* The badge is the button: tapping flips it to the QR on the back. */}
+            <button
+              type="button"
+              data-testid="lanyard-flip"
+              onClick={() => {
+                if (travelled.current > TAP_SLOP) {
+                  travelled.current = 0;
+                  return;
+                }
+                setFlipped((value) => !value);
+              }}
+              aria-pressed={flipped}
+              aria-label={flipped ? "Show the front of the badge" : "Show the Instagram QR code on the back"}
+              className="block w-full rounded-[10px] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+              style={{ perspective: 900 }}
+            >
+              <div
+                className="relative w-full transition-transform duration-500 ease-out motion-reduce:transition-none"
+                style={{
+                  transformStyle: "preserve-3d",
+                  height: CARD_H,
+                  transform: flipped ? "rotateY(180deg)" : "rotateY(0deg)",
+                }}
+              >
+                {/* Front: the badge. */}
+                <div
+                  data-testid="lanyard-card-front"
+                  className="absolute inset-0 overflow-hidden rounded-[10px] bg-white shadow-[0_12px_28px_rgba(0,0,0,0.38)] ring-1 ring-black/10"
+                  style={{ backfaceVisibility: "hidden" }}
+                >
+                  <div className="relative flex items-center justify-center bg-[#0E1450] px-2 py-2">
+                    <span className="absolute left-1/2 top-[3px] h-[7px] w-[58px] -translate-x-1/2 rounded-full border border-white/25 bg-[#05070F]" />
+                    <span className="text-[12px] font-semibold uppercase leading-none tracking-[0.10em] text-white">
+                      Navyro
+                    </span>
+                  </div>
+                  <div className="relative w-full" style={{ height: Math.round(CARD_W * 1.25) }}>
+                    <Image src="/images/profile-navyro.jpg" alt="" fill sizes="140px" />
+                  </div>
+                  <div className="bg-white px-2 py-2">
+                    <p className="text-center text-[12px] font-semibold uppercase leading-none tracking-[0.02em] text-[#0E1450]">
+                      UI/UX Designer
+                    </p>
+                  </div>
+                </div>
+
+                {/* Back: the Instagram QR, generated and round-trip verified by npm run build:qr. */}
+                <div
+                  data-testid="lanyard-card-back"
+                  className="absolute inset-0 flex flex-col items-center justify-center gap-2 overflow-hidden rounded-[10px] bg-white px-3 shadow-[0_12px_28px_rgba(0,0,0,0.38)] ring-1 ring-black/10"
+                  style={{ backfaceVisibility: "hidden", transform: "rotateY(180deg)" }}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element -- 1.5 KB SVG, nothing to optimise */}
+                  <img
+                    src="/images/design/instagram-qr.svg"
+                    alt="QR code for Navyro's Instagram profile"
+                    width={104}
+                    height={104}
+                    className="h-[104px] w-[104px]"
+                    loading="lazy"
+                  />
+                  <p className="text-[12px] font-semibold uppercase leading-none tracking-[0.06em] text-[#0E1450]">
+                    @navyroo
+                  </p>
+                </div>
               </div>
-              <div className="relative w-full" style={{ height: Math.round(CARD_W * 1.25) }}>
-                <Image src="/images/profile-navyro.jpg" alt="" fill sizes="140px" />
-              </div>
-              <div className="bg-white px-2 py-2">
-                <p className="text-center text-[12px] font-semibold uppercase leading-none tracking-[0.02em] text-[#0E1450]">
-                  UI/UX Designer
-                </p>
-              </div>
-            </div>
+            </button>
           </div>
         </div>
 
         <figcaption className="mt-3 text-meta leading-relaxed text-text-secondary">
-          Rope physics, no library. Mouse and pen drag the badge; on touch the ring is the handle, so
-          page scrolling is untouched.
+          Damped pendulum, no library. Drag the badge — or take the ring on touch — and tap it to flip
+          to the Instagram QR on the back.
         </figcaption>
       </div>
     </figure>
