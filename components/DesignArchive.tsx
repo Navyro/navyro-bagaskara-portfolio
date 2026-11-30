@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Maximize2, X } from "lucide-react";
 import LanyardTile from "@/components/LanyardTile";
+import LanyardPull from "@/components/LanyardPull";
 import { designCategoryCopy, designsData, type DesignCategory, type DesignPiece } from "@/data/designs";
 
 /**
@@ -168,6 +169,11 @@ export default function DesignArchive() {
             </section>
           );
         })}
+
+        {/* One interaction study, after the print group: the lanyard is the only object here that
+            can be handled, so the demo sits next to the pieces it comes from rather than on the
+            home page, where it would compete with the case studies. */}
+        <LanyardPull />
       </div>
 
       {active && openIndex !== null && (
