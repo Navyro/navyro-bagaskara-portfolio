@@ -284,15 +284,17 @@ export default function LanyardPull() {
       lastPointerType.current = event.pointerType || "mouse";
       const target = event.target as HTMLElement;
       const isRing = !!target.closest('[data-testid="lanyard-ring"],[data-testid="lanyard-ring-hit"]');
+      // Every press starts a fresh gesture. This has to happen before the touch early-return below:
+      // a tap on the badge never dragged, so leaving travelled at its old value made the click guard
+      // reject every tap after the first drag — tapping stopped flipping until a page reload.
+      travelled.current = 0;
+      pointer.current = localPoint(event);
       // Touch drags only from the ring: letting the whole badge capture a touch would block scrolling.
       if (event.pointerType === "touch" && !isRing) return;
-      const point = localPoint(event);
       const pts = points.current;
       const end = pts[pts.length - 1];
-      grab.current = { dx: point.x - end.x, dy: point.y - end.y };
+      grab.current = { dx: pointer.current.x - end.x, dy: pointer.current.y - end.y };
       dragging.current = true;
-      travelled.current = 0;
-      pointer.current = point;
       // No setPointerCapture and no preventDefault here: both make the browser send the click to the
       // panel instead of the badge, which broke flipping with a mouse.
       start();
@@ -360,7 +362,8 @@ export default function LanyardPull() {
         <div
           ref={panelRef}
           data-testid="lanyard-canvas"
-          className="relative mt-4 h-[470px] select-none overflow-hidden rounded-card border border-border bg-surface"
+          className="lanyard-drag relative mt-4 h-[470px] select-none overflow-hidden rounded-card border border-border bg-surface"
+          onDragStart={(event) => event.preventDefault()}
         >
           {!ready && (
             <div data-testid="lanyard-fallback" className="pointer-events-none absolute inset-0" aria-hidden="true">
@@ -463,7 +466,7 @@ export default function LanyardPull() {
                     </span>
                   </div>
                   <div className="relative w-full" style={{ height: Math.round(CARD_W * 1.25) }}>
-                    <Image src="/images/profile-navyro.jpg" alt="" fill sizes="140px" />
+                    <Image src="/images/profile-navyro.jpg" alt="" fill sizes="140px" draggable={false} />
                     <span
                       aria-hidden="true"
                       className="absolute bottom-1.5 right-1.5 grid h-6 w-6 place-items-center rounded-full bg-[#0E1450] text-white ring-1 ring-white/70"
@@ -490,6 +493,7 @@ export default function LanyardPull() {
                     alt="QR code for Navyro's Instagram profile"
                     width={104}
                     height={104}
+                    draggable={false}
                     className="h-[104px] w-[104px]"
                     // Not lazy: the back face is hidden (backface-visibility) and lazy loading never
                     // fired there — production showed an empty white card until the file loaded.

@@ -248,6 +248,9 @@
    */
   .lanyard-drag {
     touch-action: pan-y !important;
+  /* Images inside a draggable surface otherwise start the browser's own drag-and-drop on press. */
+  -webkit-user-drag: none;
+  user-select: none;
   }
 }
 
