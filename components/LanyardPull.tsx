@@ -30,12 +30,9 @@ const CARD_H = 231;
 const ROPE_POINTS = 14;
 const ROPE_REST = 150;
 const MAX_STRETCH = 1.15;
-// A real strap cannot be pulled shorter than it is: clamping the target radius keeps the rope taut, and
-// a taut rope cannot fold over itself. This is the guard that made the earlier Verlet attempt unusable.
-const MIN_TAUT = 0.92;
 // 32 degrees: at 50 the rotated badge (140x231) pushed its corners past the panel edge and overflow
 // clipped them. Measured across eight drag directions after the change.
-const MAX_ANGLE = 32;
+const MAX_ANGLE = 40;
 
 // Physics, all in px per 60fps frame. Tuned in a standalone simulation before touching the component:
 // a 70px sideways pull swings out to ~14 degrees and is calm in ~300ms, with no segment ever pointing
@@ -56,6 +53,10 @@ type Point = { x: number; y: number; px: number; py: number };
 export default function LanyardPull() {
   const reduceMotion = useReducedMotion();
   const [flipped, setFlipped] = useState(false);
+  // False until the simulation has drawn once: before that the server markup has no rope path and no
+  // card transform, so a fallback renders in its place. Without this, a phone that is slow to hydrate
+  // (or a failed bundle) showed an empty panel with the badge stuck in the corner.
+  const [ready, setReady] = useState(false);
 
   const panelRef = useRef<HTMLDivElement | null>(null);
   const pathRef = useRef<SVGPathElement | null>(null);
@@ -122,10 +123,26 @@ export default function LanyardPull() {
       const pts = points.current;
       if (!pts.length) return;
 
-      // The path follows the simulation itself, so the strap bends while it swings.
-      const path = pts
-        .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
-        .join(" ");
+      // The path follows the simulation, so the strap bends while it swings. When the badge is lifted
+      // closer than the strap is long, the strap must bow — a rope cannot shrink — so the slack is drawn
+      // as a curve instead of the straight line the constraint solver would otherwise produce.
+      const first = pts[0];
+      const last = pts[pts.length - 1];
+      const chord = Math.hypot(last.x - first.x, last.y - first.y) || 0.0001;
+      const slack = Math.max(0, ROPE_REST - chord);
+      let path;
+      if (slack > 1) {
+        const sag = Math.min(46, slack * 0.55);
+        const nx = -(last.y - first.y) / chord;
+        const ny = (last.x - first.x) / chord;
+        const cx = (first.x + last.x) / 2 + nx * sag * 2;
+        const cy = (first.y + last.y) / 2 + ny * sag * 2;
+        path = `M${first.x.toFixed(1)},${first.y.toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${last.x.toFixed(1)},${last.y.toFixed(1)}`;
+      } else {
+        path = pts
+          .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+          .join(" ");
+      }
 
       const total = pts
         .slice(1)
@@ -151,7 +168,18 @@ export default function LanyardPull() {
       // lean was what pushed its corner outside the panel.
       const degrees = Math.max(-maxTilt.current, Math.min(maxTilt.current, raw));
       if (cardRef.current) {
-        cardRef.current.style.transform = `translate3d(${(end.x - CARD_W / 2).toFixed(1)}px, ${(end.y + 24).toFixed(1)}px, 0) rotate(${degrees.toFixed(2)}deg)`;
+        // The badge is drawn inside the panel whatever the physics did: a rotated card needs half its
+        // width plus its height projected sideways, and the drawing was the thing that clipped.
+        const rad = (Math.abs(degrees) * Math.PI) / 180;
+        const halfW = (CARD_W / 2) * Math.cos(rad) + CARD_H * Math.sin(rad);
+        const halfHBottom = CARD_H * Math.cos(rad) + (CARD_W / 2) * Math.sin(rad);
+        const minX = halfW + 2;
+        const maxX = panel.clientWidth - halfW - 2;
+        const minY = 24;
+        const maxY = panel.clientHeight - 24 - halfHBottom - 2;
+        const drawX = maxX > minX ? Math.max(minX, Math.min(maxX, end.x)) : panel.clientWidth / 2;
+        const drawY = maxY > minY ? Math.max(minY, Math.min(maxY, end.y)) : end.y;
+        cardRef.current.style.transform = `translate3d(${(drawX - CARD_W / 2).toFixed(1)}px, ${(drawY + 24).toFixed(1)}px, 0) rotate(${degrees.toFixed(2)}deg)`;
       }
       for (const group of [clampRef.current, ringRef.current, ringTopRef.current]) {
         if (group) group.setAttribute("transform", `translate(${end.x.toFixed(1)} ${end.y.toFixed(1)})`);
@@ -181,19 +209,21 @@ export default function LanyardPull() {
       if (dragging.current) {
         const desiredX = pointer.current.x - grab.current.dx - anchor.x;
         const desiredY = pointer.current.y - grab.current.dy - anchor.y;
-        const distance = Math.hypot(desiredX, desiredY) || 0.0001;
-        const radius = Math.min(ROPE_REST * MAX_STRETCH, Math.max(ROPE_REST * MIN_TAUT, distance));
-        // Direction is clamped to MAX_ANGLE from vertical, not just the radius: dragging the pointer far
-        // above the anchor used to lift the badge out of the panel, where overflow clipped it away.
-        // Degrees, not radians: clamping the raw atan2 value to "50" allowed 2865 degrees of swing, so
-        // the strap could point almost horizontally and clipped the badge against the panel edge.
-        const directionDeg = Math.max(
-          -maxTilt.current,
-          Math.min(maxTilt.current, (Math.atan2(desiredX, Math.max(1, desiredY)) * 180) / Math.PI)
+        // Upward pulls are allowed now: there is no minimum radius, so lifting the badge lets the strap
+        // go slack and sag, which is what a real lanyard does. The target is clamped to the panel box
+        // instead, and that box is what keeps the badge fully visible.
+        const wantedRad = Math.abs(Math.atan2(desiredX, Math.max(1, desiredY)));
+        const wantedSpan =
+          (CARD_W / 2) * Math.cos(wantedRad) + CARD_H * Math.sin(wantedRad) + 6;
+        const sideMargin = Math.min(wantedSpan, panel.clientWidth / 2);
+        const targetX = Math.max(
+          Math.min(panel.clientWidth - sideMargin, anchor.x + desiredX),
+          sideMargin
         );
-        const direction = (directionDeg * Math.PI) / 180;
-        const targetX = anchor.x + Math.sin(direction) * radius;
-        const targetY = anchor.y + Math.cos(direction) * radius;
+        const targetY = Math.max(
+          Math.min(panel.clientHeight - CARD_H - 26, anchor.y + desiredY),
+          62
+        );
         end.x += (targetX - end.x) * POINTER_PULL;
         end.y += (targetY - end.y) * POINTER_PULL;
       }
@@ -242,6 +272,7 @@ export default function LanyardPull() {
     };
 
     draw();
+    setReady(true);
     if (reduceMotion) return;
 
     const localPoint = (event: PointerEvent) => {
@@ -331,6 +362,17 @@ export default function LanyardPull() {
           data-testid="lanyard-canvas"
           className="relative mt-4 h-[470px] select-none overflow-hidden rounded-card border border-border bg-surface"
         >
+          {!ready && (
+            <div data-testid="lanyard-fallback" className="pointer-events-none absolute inset-0" aria-hidden="true">
+              <div
+                className="absolute left-1/2 top-3 h-[150px] w-[30px] -translate-x-1/2 rounded-[3px]"
+                style={{ background: "linear-gradient(90deg, #070A2E, #131647 50%, #070A2E)" }}
+              />
+              <div className="absolute left-1/2 top-[calc(0.75rem+150px)] h-4 w-11 -translate-x-1/2 rounded bg-[#9AA3AF]" />
+              <div className="absolute left-1/2 top-[calc(0.75rem+150px+11px)] h-5 w-5 -translate-x-1/2 rounded-full border-[3px] border-[#C6CDD6]" />
+            </div>
+          )}
+
           <svg className="absolute inset-0 h-full w-full" role="presentation" aria-hidden="true">
             <path
               data-testid="lanyard-rope"
@@ -382,7 +424,7 @@ export default function LanyardPull() {
             ref={cardRef}
             data-testid="lanyard-card"
             className="absolute left-0 top-0 origin-top will-change-transform"
-            style={{ width: CARD_W }}
+            style={{ width: CARD_W, transform: "translate3d(calc(50% - 70px), 182px, 0)" }}
           >
             {/* The badge is the button: tapping flips it to the QR on the back. */}
             <button
