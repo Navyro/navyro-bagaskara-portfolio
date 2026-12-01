@@ -283,14 +283,18 @@ export default function LanyardPull() {
     const onPointerDown = (event: PointerEvent) => {
       lastPointerType.current = event.pointerType || "mouse";
       const target = event.target as HTMLElement;
-      const isRing = !!target.closest('[data-testid="lanyard-ring"],[data-testid="lanyard-ring-hit"]');
+      const onBadge = !!target.closest(
+        '[data-testid="lanyard-card"],[data-testid="lanyard-ring"],[data-testid="lanyard-ring-hit"]'
+      );
       // Every press starts a fresh gesture. This has to happen before the touch early-return below:
       // a tap on the badge never dragged, so leaving travelled at its old value made the click guard
       // reject every tap after the first drag — tapping stopped flipping until a page reload.
       travelled.current = 0;
       pointer.current = localPoint(event);
-      // Touch drags only from the ring: letting the whole badge capture a touch would block scrolling.
-      if (event.pointerType === "touch" && !isRing) return;
+      // Touch drags start on the badge or the ring, never on the empty panel — that area has to keep
+      // scrolling the page. Both of those surfaces declare touch-action: none, which is what stops the
+      // browser from scrolling instead of dragging (reported from a phone: pulling scrolled the page).
+      if (event.pointerType === "touch" && !onBadge) return;
       const pts = points.current;
       const end = pts[pts.length - 1];
       grab.current = { dx: pointer.current.x - end.x, dy: pointer.current.y - end.y };
@@ -410,7 +414,7 @@ export default function LanyardPull() {
           <span
             data-testid="lanyard-ring-hit"
             aria-hidden="true"
-            className="absolute left-1/2 top-[calc(0.5rem+150px+24px)] z-30 h-11 w-11 -translate-x-1/2 touch-none"
+            className="absolute left-1/2 top-[calc(0.5rem+150px+24px)] z-30 h-14 w-14 -translate-x-1/2 touch-none"
           />
 
           <svg
@@ -442,7 +446,7 @@ export default function LanyardPull() {
               }}
               aria-pressed={flipped}
               aria-label={flipped ? "Show the front of the badge" : "Show the Instagram QR code on the back"}
-              className="block w-full rounded-[10px] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+              className="block w-full touch-none rounded-[10px] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
               style={{ perspective: 900 }}
             >
               <div
@@ -513,7 +517,7 @@ export default function LanyardPull() {
 
         <figcaption className="mt-3 text-meta leading-relaxed text-text-secondary">
           Rope simulation, no library: gravity, air drag and bending stiffness over 14 points. Drag the
-          badge — or take the ring on touch — and tap it to flip to the Instagram QR on the back.
+          badge and the strap follows. Tap the badge to flip it to the Instagram QR on the back.
         </figcaption>
       </div>
     </figure>

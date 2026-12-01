@@ -512,6 +512,25 @@
       }
     }
 
+    {
+      // On a phone, a drag that the browser claims scrolls the page instead of pulling the badge. The
+      // badge and ring must own the gesture (touch-action: none) while the empty panel keeps scrolling
+      // (pan-y). Reported from a real device: pulling the badge scrolled the page.
+      const panel = document.querySelector('[data-testid="lanyard-canvas"]');
+      if (!panel) {
+        push('lanyard.touch-drag-surface', true, 'no lanyard on this route');
+      } else {
+        const flip = panel.querySelector('[data-testid="lanyard-flip"]');
+        const cardTouch = flip ? getComputedStyle(flip).touchAction : 'missing';
+        const panelTouch = getComputedStyle(panel).touchAction;
+        push(
+          'lanyard.touch-drag-surface',
+          cardTouch === 'none' && panelTouch === 'pan-y',
+          `card=${cardTouch} panel=${panelTouch}`
+        );
+      }
+    }
+
     window.scrollTo(0, 0);
     return JSON.stringify(results);
   };
