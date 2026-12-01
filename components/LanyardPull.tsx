@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "framer-motion";
+import { Instagram } from "lucide-react";
 
 /**
  * The lanyard: a strap from a fixed anchor, a crimp, a ring, and a badge that hangs from it.
@@ -312,6 +313,12 @@ export default function LanyardPull() {
                   </div>
                   <div className="relative w-full" style={{ height: Math.round(CARD_W * 1.25) }}>
                     <Image src="/images/profile-navyro.jpg" alt="" fill sizes="140px" />
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-1.5 right-1.5 grid h-6 w-6 place-items-center rounded-full bg-[#0E1450] text-white ring-1 ring-white/70"
+                    >
+                      <Instagram size={13} strokeWidth={2.2} />
+                    </span>
                   </div>
                   <div className="bg-white px-2 py-2">
                     <p className="text-center text-[12px] font-semibold uppercase leading-none tracking-[0.02em] text-[#0E1450]">
@@ -343,6 +350,10 @@ export default function LanyardPull() {
               </div>
             </button>
           </div>
+
+          <p className="pointer-events-none absolute inset-x-0 bottom-3 text-center text-[12px] uppercase tracking-wider text-text-muted">
+            Tap the badge for the Instagram QR
+          </p>
         </div>
 
         <figcaption className="mt-3 text-meta leading-relaxed text-text-secondary">
