@@ -46,7 +46,10 @@ const ITERATIONS = 16;
 const BEND = 0.08; // bending stiffness: lets the strap curve without kinking
 const POINTER_PULL = 0.3; // how hard the pointer drags the badge end
 
-const TAP_SLOP = 6;
+// Mouse clicks are precise; fingers wobble. A touch tap routinely moves 6-10px, and with a 6px limit
+// those taps were classified as drags and ignored.
+const TAP_SLOP_MOUSE = 6;
+const TAP_SLOP_TOUCH = 14;
 
 type Point = { x: number; y: number; px: number; py: number };
 
@@ -70,6 +73,7 @@ export default function LanyardPull() {
   const grab = useRef({ dx: 0, dy: 0 });
   const dragging = useRef(false);
   const travelled = useRef(0);
+  const lastPointerType = useRef<string>("mouse");
   const raf = useRef(0);
   const lastDraw = useRef({ x: -1, y: -1 });
   // Largest tilt that still keeps the rotated badge inside the panel; recomputed on resize.
@@ -246,6 +250,7 @@ export default function LanyardPull() {
     };
 
     const onPointerDown = (event: PointerEvent) => {
+      lastPointerType.current = event.pointerType || "mouse";
       const target = event.target as HTMLElement;
       const isRing = !!target.closest('[data-testid="lanyard-ring"],[data-testid="lanyard-ring-hit"]');
       // Touch drags only from the ring: letting the whole badge capture a touch would block scrolling.
@@ -257,9 +262,9 @@ export default function LanyardPull() {
       dragging.current = true;
       travelled.current = 0;
       pointer.current = point;
-      (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+      // No setPointerCapture and no preventDefault here: both make the browser send the click to the
+      // panel instead of the badge, which broke flipping with a mouse.
       start();
-      event.preventDefault();
     };
 
     const onPointerMove = (event: PointerEvent) => {
@@ -384,7 +389,7 @@ export default function LanyardPull() {
               type="button"
               data-testid="lanyard-flip"
               onClick={() => {
-                if (travelled.current > TAP_SLOP) {
+                if (travelled.current > (lastPointerType.current === "touch" ? TAP_SLOP_TOUCH : TAP_SLOP_MOUSE)) {
                   travelled.current = 0;
                   return;
                 }
