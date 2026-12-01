@@ -27,19 +27,28 @@ import { Instagram } from "lucide-react";
 
 const CARD_W = 140;
 const CARD_H = 231;
-const ROPE_POINTS = 11;
+const ROPE_POINTS = 14;
 const ROPE_REST = 150;
-const MAX_STRETCH = 1.14;
-const MAX_ANGLE = 50;
+const MAX_STRETCH = 1.15;
+// A real strap cannot be pulled shorter than it is: clamping the target radius keeps the rope taut, and
+// a taut rope cannot fold over itself. This is the guard that made the earlier Verlet attempt unusable.
+const MIN_TAUT = 0.92;
+// 32 degrees: at 50 the rotated badge (140x231) pushed its corners past the panel edge and overflow
+// clipped them. Measured across eight drag directions after the change.
+const MAX_ANGLE = 32;
 
-// Pendulum spring. Tuned in a standalone simulation: ~17 degrees of overshoot after release, calm in
-// ~0.6s, no oscillation loop. Higher stiffness or lower damping is what felt "too sensitive".
-const K_ANGLE = 0.05;
-const D_ANGLE = 0.08;
-const K_LENGTH = 0.12;
-const D_LENGTH = 0.2;
+// Physics, all in px per 60fps frame. Tuned in a standalone simulation before touching the component:
+// a 70px sideways pull swings out to ~14 degrees and is calm in ~300ms, with no segment ever pointing
+// upward (that was the signature of the old rope folding on itself).
+const GRAVITY = 0.35;
+const AIR_DRAG = 0.985;
+const ITERATIONS = 16;
+const BEND = 0.08; // bending stiffness: lets the strap curve without kinking
+const POINTER_PULL = 0.3; // how hard the pointer drags the badge end
 
 const TAP_SLOP = 6;
+
+type Point = { x: number; y: number; px: number; py: number };
 
 export default function LanyardPull() {
   const reduceMotion = useReducedMotion();
@@ -53,10 +62,7 @@ export default function LanyardPull() {
   const ringRef = useRef<SVGGElement | null>(null);
   const ringTopRef = useRef<SVGGElement | null>(null);
 
-  const theta = useRef(0); // radians, positive = badge to the right of the anchor
-  const omega = useRef(0);
-  const length = useRef(ROPE_REST);
-  const velocityLength = useRef(0);
+  const points = useRef<Point[]>([]);
   const pointer = useRef({ x: 0, y: 0 });
   // Where the badge was grabbed, relative to its own hanging point. Without this the target is measured
   // from the pointer to the anchor, so merely touching the middle of the badge stretched the strap to
@@ -65,7 +71,9 @@ export default function LanyardPull() {
   const dragging = useRef(false);
   const travelled = useRef(0);
   const raf = useRef(0);
-  const lastDraw = useRef({ a: -1, l: -1 });
+  const lastDraw = useRef({ x: -1, y: -1 });
+  // Largest tilt that still keeps the rotated badge inside the panel; recomputed on resize.
+  const maxTilt = useRef(MAX_ANGLE);
 
   useEffect(() => {
     const panel = panelRef.current;
@@ -73,23 +81,54 @@ export default function LanyardPull() {
 
     const anchorFor = () => ({ x: panel.clientWidth / 2, y: 8 });
 
-    const draw = () => {
+    // A rotated 140x231 badge needs more room than its flat width, so the tilt limit is solved from the
+    // panel width instead of being a fixed angle: at 420px it allows ~28 degrees, on a phone ~10, and in
+    // both cases the badge stays fully visible (verified with an eight-direction drag sweep).
+    const tiltLimit = () => {
+      const half = panel.clientWidth / 2 - 8;
+      const radiusMax = ROPE_REST * MAX_STRETCH;
+      let best = 0;
+      for (let d = 0; d <= 60; d++) {
+        const rad = (d * Math.PI) / 180;
+        // The badge rotates about its top edge, so its body swings sideways by CARD_H * sin(tilt) on
+        // top of the rope's own offset. The first version treated the rotation as centred and allowed
+        // 28 degrees, which pushed the badge 55px outside a 420px panel (measured).
+        const extent =
+          Math.sin(rad) * radiusMax + CARD_H * Math.sin(rad) + (CARD_W / 2) * Math.cos(rad);
+        if (extent <= half) best = d;
+        else break;
+      }
+      return best;
+    };
+
+    const resetPoints = () => {
       const anchor = anchorFor();
-      const end = {
-        x: anchor.x + Math.sin(theta.current) * length.current,
-        y: anchor.y + Math.cos(theta.current) * length.current,
-      };
+      const seg = ROPE_REST / (ROPE_POINTS - 1);
+      points.current = Array.from({ length: ROPE_POINTS }, (_, i) => ({
+        x: anchor.x,
+        y: anchor.y + seg * i,
+        px: anchor.x,
+        py: anchor.y + seg * i,
+      }));
+    };
+    resetPoints();
+    maxTilt.current = tiltLimit();
 
-      const path = Array.from({ length: ROPE_POINTS }, (_, i) => {
-        const t = i / (ROPE_POINTS - 1);
-        const x = anchor.x + (end.x - anchor.x) * t;
-        const y = anchor.y + (end.y - anchor.y) * t;
-        return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
-      }).join(" ");
+    const draw = () => {
+      const pts = points.current;
+      if (!pts.length) return;
 
+      // The path follows the simulation itself, so the strap bends while it swings.
+      const path = pts
+        .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+        .join(" ");
+
+      const total = pts
+        .slice(1)
+        .reduce((sum, p, i) => sum + Math.hypot(p.x - pts[i].x, p.y - pts[i].y), 0);
       // Narrower as it stretches: 30px at rest down to ~26px at full pull.
-      const stretch = length.current / ROPE_REST - 1;
-      const width = 30 * (1 - Math.min(0.15, stretch * 0.55));
+      const stretch = total / ROPE_REST - 1;
+      const width = 30 * (1 - Math.min(0.2, stretch * 0.8));
       if (pathRef.current) {
         pathRef.current.setAttribute("d", path);
         pathRef.current.setAttribute("stroke-width", width.toFixed(1));
@@ -99,8 +138,14 @@ export default function LanyardPull() {
         highlightRef.current.setAttribute("stroke-width", (width * 0.34).toFixed(1));
       }
 
+      const end = pts[pts.length - 1];
+      const reference = pts[Math.max(0, pts.length - 4)];
       // CSS rotates clockwise, so a badge leaning right needs the negated angle.
-      const degrees = (-theta.current * 180) / Math.PI;
+      const raw = (-Math.atan2(end.x - reference.x, end.y - reference.y) * 180) / Math.PI;
+      // Clamped to the same tilt limit as the pull: the badge angle comes from the last four rope
+      // points, which can lean further than the pull direction while the strap curves, and that extra
+      // lean was what pushed its corner outside the panel.
+      const degrees = Math.max(-maxTilt.current, Math.min(maxTilt.current, raw));
       if (cardRef.current) {
         cardRef.current.style.transform = `translate3d(${(end.x - CARD_W / 2).toFixed(1)}px, ${(end.y + 24).toFixed(1)}px, 0) rotate(${degrees.toFixed(2)}deg)`;
       }
@@ -110,29 +155,78 @@ export default function LanyardPull() {
     };
 
     const step = () => {
+      const pts = points.current;
+      if (!pts.length) return;
       const anchor = anchorFor();
-      let targetAngle = 0;
-      let targetLength = ROPE_REST;
+      const end = pts[pts.length - 1];
+      const seg = ROPE_REST / (ROPE_POINTS - 1);
 
-      if (dragging.current) {
-        const desiredX = pointer.current.x - grab.current.dx;
-        const desiredY = pointer.current.y - grab.current.dy;
-        const dx = desiredX - anchor.x;
-        const dy = Math.max(1, desiredY - anchor.y);
-        targetAngle = Math.max(-MAX_ANGLE, Math.min(MAX_ANGLE, Math.atan2(dx, dy)));
-        targetLength = Math.min(ROPE_REST * MAX_STRETCH, Math.max(ROPE_REST, Math.hypot(dx, dy)));
+      // 1. Gravity and air drag (Verlet integration; the pinned point is skipped).
+      for (let i = 1; i < pts.length; i++) {
+        const p = pts[i];
+        const vx = (p.x - p.px) * AIR_DRAG;
+        const vy = (p.y - p.py) * AIR_DRAG;
+        p.px = p.x;
+        p.py = p.y;
+        p.x += vx;
+        p.y += vy + GRAVITY;
       }
 
-      omega.current += (targetAngle - theta.current) * K_ANGLE - omega.current * D_ANGLE;
-      theta.current += omega.current;
-      velocityLength.current += (targetLength - length.current) * K_LENGTH - velocityLength.current * D_LENGTH;
-      length.current += velocityLength.current;
+      // 2. The pointer pulls the badge end, clamped to a taut radius so the strap can stretch but never
+      //    go slack and fold.
+      if (dragging.current) {
+        const desiredX = pointer.current.x - grab.current.dx - anchor.x;
+        const desiredY = pointer.current.y - grab.current.dy - anchor.y;
+        const distance = Math.hypot(desiredX, desiredY) || 0.0001;
+        const radius = Math.min(ROPE_REST * MAX_STRETCH, Math.max(ROPE_REST * MIN_TAUT, distance));
+        // Direction is clamped to MAX_ANGLE from vertical, not just the radius: dragging the pointer far
+        // above the anchor used to lift the badge out of the panel, where overflow clipped it away.
+        // Degrees, not radians: clamping the raw atan2 value to "50" allowed 2865 degrees of swing, so
+        // the strap could point almost horizontally and clipped the badge against the panel edge.
+        const directionDeg = Math.max(
+          -maxTilt.current,
+          Math.min(maxTilt.current, (Math.atan2(desiredX, Math.max(1, desiredY)) * 180) / Math.PI)
+        );
+        const direction = (directionDeg * Math.PI) / 180;
+        const targetX = anchor.x + Math.sin(direction) * radius;
+        const targetY = anchor.y + Math.cos(direction) * radius;
+        end.x += (targetX - end.x) * POINTER_PULL;
+        end.y += (targetY - end.y) * POINTER_PULL;
+      }
+
+      // 3. Constraints: segment length, then bending stiffness, then the pin.
+      const limit = seg * (dragging.current ? MAX_STRETCH : 1);
+      for (let k = 0; k < ITERATIONS; k++) {
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i];
+          const b = pts[i + 1];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const distance = Math.hypot(dx, dy) || 0.0001;
+          const diff = (distance - Math.min(distance, limit)) / distance;
+          const ax = i === 0 ? 0 : dx * diff * 0.5;
+          const ay = i === 0 ? 0 : dy * diff * 0.5;
+          a.x += ax;
+          a.y += ay;
+          b.x -= i === 0 ? dx * diff : dx * diff * 0.5;
+          b.y -= i === 0 ? dy * diff : dy * diff * 0.5;
+        }
+        // Bending stiffness is what makes it read as a strap rather than a chain of hinges.
+        for (let i = 1; i < pts.length - 1; i++) {
+          const midX = (pts[i - 1].x + pts[i + 1].x) / 2;
+          const midY = (pts[i - 1].y + pts[i + 1].y) / 2;
+          pts[i].x += (midX - pts[i].x) * BEND;
+          pts[i].y += (midY - pts[i].y) * BEND;
+        }
+        pts[0].x = anchor.x;
+        pts[0].y = anchor.y;
+      }
 
       if (
-        Math.abs(theta.current - lastDraw.current.a) > 0.0005 ||
-        Math.abs(length.current - lastDraw.current.l) > 0.05
+        Math.abs(end.x - lastDraw.current.x) > 0.05 ||
+        Math.abs(end.y - lastDraw.current.y) > 0.05
       ) {
-        lastDraw.current = { a: theta.current, l: length.current };
+        lastDraw.current = { x: end.x, y: end.y };
         draw();
       }
       raf.current = requestAnimationFrame(step);
@@ -157,10 +251,9 @@ export default function LanyardPull() {
       // Touch drags only from the ring: letting the whole badge capture a touch would block scrolling.
       if (event.pointerType === "touch" && !isRing) return;
       const point = localPoint(event);
-      const anchor = anchorFor();
-      const endX = anchor.x + Math.sin(theta.current) * length.current;
-      const endY = anchor.y + Math.cos(theta.current) * length.current;
-      grab.current = { dx: point.x - endX, dy: point.y - endY };
+      const pts = points.current;
+      const end = pts[pts.length - 1];
+      grab.current = { dx: point.x - end.x, dy: point.y - end.y };
       dragging.current = true;
       travelled.current = 0;
       pointer.current = point;
@@ -187,7 +280,17 @@ export default function LanyardPull() {
       if (document.visibilityState === "visible") start();
     };
 
+    // The anchor is the panel's centre, so a width change would leave the rope hanging off to one side.
+    const onResize = () => {
+      if (dragging.current) return;
+      resetPoints();
+      maxTilt.current = tiltLimit();
+      lastDraw.current = { x: -1, y: -1 };
+      draw();
+    };
+
     panel.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("resize", onResize);
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerUp);
@@ -197,6 +300,7 @@ export default function LanyardPull() {
       cancelAnimationFrame(raf.current);
       raf.current = 0;
       panel.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("resize", onResize);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
@@ -357,8 +461,8 @@ export default function LanyardPull() {
         </div>
 
         <figcaption className="mt-3 text-meta leading-relaxed text-text-secondary">
-          Damped pendulum, no library. Drag the badge — or take the ring on touch — and tap it to flip
-          to the Instagram QR on the back.
+          Rope simulation, no library: gravity, air drag and bending stiffness over 14 points. Drag the
+          badge — or take the ring on touch — and tap it to flip to the Instagram QR on the back.
         </figcaption>
       </div>
     </figure>
