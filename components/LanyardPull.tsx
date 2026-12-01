@@ -74,6 +74,10 @@ export default function LanyardPull() {
   const grab = useRef({ dx: 0, dy: 0 });
   const dragging = useRef(false);
   const travelled = useRef(0);
+  // 0 = slack, 1 = the pull has run out of room at the panel edge. Only drives feedback, never position.
+  const tension = useRef(0);
+  const lastTension = useRef(-1);
+  const lastBuzz = useRef(0);
   const lastPointerType = useRef<string>("mouse");
   const raf = useRef(0);
   const lastDraw = useRef({ x: -1, y: -1 });
@@ -155,8 +159,13 @@ export default function LanyardPull() {
         pathRef.current.setAttribute("stroke-width", width.toFixed(1));
       }
       if (highlightRef.current) {
+        const strain = tension.current;
         highlightRef.current.setAttribute("d", path);
-        highlightRef.current.setAttribute("stroke-width", (width * 0.34).toFixed(1));
+        highlightRef.current.setAttribute("stroke-width", (width * (0.34 + strain * 0.16)).toFixed(1));
+        highlightRef.current.setAttribute("opacity", (0.85 + strain * 0.15).toFixed(2));
+      }
+      if (panelRef.current) {
+        panelRef.current.dataset.tension = Math.round(tension.current * 100).toString();
       }
 
       const end = pts[pts.length - 1];
@@ -212,9 +221,12 @@ export default function LanyardPull() {
         // Upward pulls are allowed now: there is no minimum radius, so lifting the badge lets the strap
         // go slack and sag, which is what a real lanyard does. The target is clamped to the panel box
         // instead, and that box is what keeps the badge fully visible.
-        const wantedRad = Math.abs(Math.atan2(desiredX, Math.max(1, desiredY)));
+        // Room is reserved for the tilt the badge will actually take (maxTilt), not for the angle the
+        // pointer happens to sit at: pointing far to the side reserved the full card height and left the
+        // badge locked in the middle of the panel, so a sideways pull moved it by zero pixels.
+        const radLimit = (maxTilt.current * Math.PI) / 180;
         const wantedSpan =
-          (CARD_W / 2) * Math.cos(wantedRad) + CARD_H * Math.sin(wantedRad) + 6;
+          (CARD_W / 2) * Math.cos(radLimit) + CARD_H * Math.sin(radLimit) + 6;
         const sideMargin = Math.min(wantedSpan, panel.clientWidth / 2);
         const targetX = Math.max(
           Math.min(panel.clientWidth - sideMargin, anchor.x + desiredX),
@@ -224,8 +236,20 @@ export default function LanyardPull() {
           Math.min(panel.clientHeight - CARD_H - 26, anchor.y + desiredY),
           62
         );
+        const overshoot = Math.hypot(anchor.x + desiredX - targetX, anchor.y + desiredY - targetY);
+        tension.current = Math.min(1, overshoot / 90);
+        if (tension.current > 0.85 && lastPointerType.current === "touch") {
+          const now = performance.now();
+          if (now - lastBuzz.current > 700) {
+            lastBuzz.current = now;
+            navigator.vibrate?.(10);
+          }
+        }
         end.x += (targetX - end.x) * POINTER_PULL;
         end.y += (targetY - end.y) * POINTER_PULL;
+      } else if (tension.current !== 0) {
+        tension.current *= 0.84;
+        if (tension.current < 0.02) tension.current = 0;
       }
 
       // 3. Constraints: segment length, then bending stiffness, then the pin.
@@ -258,9 +282,11 @@ export default function LanyardPull() {
 
       if (
         Math.abs(end.x - lastDraw.current.x) > 0.05 ||
-        Math.abs(end.y - lastDraw.current.y) > 0.05
+        Math.abs(end.y - lastDraw.current.y) > 0.05 ||
+        Math.abs(tension.current - lastTension.current) > 0.01
       ) {
         lastDraw.current = { x: end.x, y: end.y };
+        lastTension.current = tension.current;
         draw();
       }
       raf.current = requestAnimationFrame(step);
