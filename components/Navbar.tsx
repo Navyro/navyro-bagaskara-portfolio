@@ -7,22 +7,13 @@ import { Menu, X, ArrowUpRight } from "lucide-react";
 import MobileMenu from "./MobileMenu";
 import ThemeToggle from "./ThemeToggle";
 import ScrollProgressBar from "./ScrollProgressBar";
+import { NAV_LINKS, isNavActive } from "@/lib/site";
 
 export default function Navbar() {
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const navLinks = [
-    { name: "WORK", href: "/work" },
-    { name: "DESIGN", href: "/design" },
-    { name: "ABOUT", href: "/about" },
-    { name: "CONTACT", href: "/contact" },
-  ];
-
-  const isActive = (path: string) => {
-    if (path === "/work" && pathname.startsWith("/work")) return true;
-    return pathname === path;
-  };
+  const isActive = (path: string) => isNavActive(pathname, path);
 
   return (
     <>
@@ -43,7 +34,7 @@ export default function Navbar() {
           {/* Desktop Navigation + Theme Toggle */}
           <div className="hidden min-w-0 items-center gap-[32px] overflow-x-auto md:flex">
             <nav className="flex items-center gap-[32px]">
-              {navLinks.map((link) => (
+              {NAV_LINKS.map((link) => (
                 <Link
                   key={link.name}
                   href={link.href}

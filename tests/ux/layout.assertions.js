@@ -46,7 +46,7 @@
     return getComputedStyle(document.body).backgroundColor;
   };
 
-  const run = () => {
+  const run = async () => {
     const results = [];
     const push = (id, pass, detail) => results.push({ id, pass: !!pass, detail: String(detail) });
 
@@ -479,6 +479,37 @@
         hiddenNoJs === 0 && displacedNoJs === 0,
         `${reveals.length} targets · hidden without js=${hiddenNoJs} · displaced=${displacedNoJs}`
       );
+    }
+
+    {
+      // The mobile panel keeps its own markup, and it silently lost /design once: the page existed but
+      // could not be reached on a phone. Both navigations now read one array, and this proves the
+      // rendered panel carries every link the desktop bar has.
+      const barLinks = [
+        ...new Set([...document.querySelectorAll('header nav a[href]')].map((a) => a.getAttribute('href'))),
+      ];
+      const toggle = document.querySelector('button[aria-label="Toggle navigation menu"]');
+      const toggleVisible = !!toggle && visible(toggle);
+      if (!toggleVisible) {
+        push('nav.mobile-menu-complete', true, 'desktop wide: single navigation, nothing to compare');
+      } else {
+        toggle.click();
+        // React commits the panel a frame later; reading immediately found nothing (panel=false).
+        await new Promise((r) => setTimeout(r, 120));
+        const panel = [...document.querySelectorAll('div')].find(
+          (d) => typeof d.className === 'string' && d.className.includes('slide-in-from-top-2')
+        );
+        const panelLinks = panel
+          ? [...panel.querySelectorAll('a[href]')].map((a) => a.getAttribute('href'))
+          : [];
+        toggle.click();
+        const missing = barLinks.filter((href) => !panelLinks.includes(href));
+        push(
+          'nav.mobile-menu-complete',
+          !!panel && missing.length === 0,
+          `panel=${!!panel} desktop=${barLinks.length} panelLinks=${panelLinks.length} missing=${missing.join(',') || 'none'}`
+        );
+      }
     }
 
     window.scrollTo(0, 0);

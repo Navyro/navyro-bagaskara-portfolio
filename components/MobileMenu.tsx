@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowUpRight } from "lucide-react";
 import { profileData } from "@/data/profile";
+import { NAV_LINKS, isNavActive } from "@/lib/site";
 
 interface MobileMenuProps {
   isOpen: boolean;
@@ -16,20 +17,14 @@ export default function MobileMenu({ isOpen, onClose }: MobileMenuProps) {
 
   if (!isOpen) return null;
 
-  const links = [
-    { name: "HOME", href: "/" },
-    { name: "WORK", href: "/work" },
-    { name: "ABOUT", href: "/about" },
-    { name: "CONTACT", href: "/contact" },
-  ];
+  // Same array as the desktop bar; HOME only appears at the top of this panel.
+  const links = [{ name: "HOME", href: "/" }, ...NAV_LINKS];
 
   return (
     <div className="fixed inset-x-0 top-[var(--header-h)] z-30 flex flex-col border-b border-border bg-background px-6 py-8 shadow-lg md:hidden animate-in slide-in-from-top-2 print:hidden">
       <nav className="flex flex-col gap-6">
         {links.map((link) => {
-          const active =
-            pathname === link.href ||
-            (link.href === "/work" && pathname.startsWith("/work"));
+          const active = isNavActive(pathname, link.href);
           return (
             <Link
               key={link.name}

@@ -21,6 +21,23 @@ export const siteUrl =
  */
 export const SITE_TITLE = "Navyro Bagaskara — UI/UX Designer Portfolio";
 
+/**
+ * Primary navigation, shared by the desktop bar (components/Navbar.tsx) and the mobile panel
+ * (components/MobileMenu.tsx). They used to keep separate arrays and the mobile one silently lost
+ * /design — the page existed but could not be reached on a phone.
+ */
+export const NAV_LINKS = [
+  { name: "WORK", href: "/work" },
+  { name: "DESIGN", href: "/design" },
+  { name: "ABOUT", href: "/about" },
+  { name: "CONTACT", href: "/contact" },
+] as const;
+
+/** True for the route itself and anything nested under it, so /design/himsi-content-system highlights. */
+export function isNavActive(pathname: string, href: string) {
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
 export const SITE_DESCRIPTION =
   "Personal Portfolio & Case Studies of Navyro Bagaskara. Specializing in UI/UX Design and Product Strategy, with a solid grasp of front-end fundamentals.";
 
